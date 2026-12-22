@@ -115,7 +115,27 @@ fn from_video_decoder(msg: &gst::Message) -> bool {
 ///
 /// External audio and subtitles still need their own, because those chains
 /// have sources of their own that this never reaches. See `run_seek`.
+///
+/// A source that refuses SEGMENT is asked again without it, and the flags
+/// that were taken come back so the external chains can match them: one chain
+/// in segment mode beside one that is not means EOS never completes.
 fn seek_through_video(
+    pipeline: &gst::Pipeline,
+    flags: gst::SeekFlags,
+    target: gst::ClockTime,
+) -> Result<gst::SeekFlags, glib::BoolError> {
+    let seek = |flags| seek_video_once(pipeline, flags, target);
+    match seek(flags) {
+        Err(e) if flags.contains(gst::SeekFlags::SEGMENT) => {
+            log::warn!("Segment seek refused, looping will not be seamless: {e}");
+            let plain = flags - gst::SeekFlags::SEGMENT;
+            seek(plain).map(|()| plain)
+        }
+        result => result.map(|()| flags),
+    }
+}
+
+fn seek_video_once(
     pipeline: &gst::Pipeline,
     flags: gst::SeekFlags,
     target: gst::ClockTime,
@@ -183,6 +203,9 @@ pub struct Playback {
     /// Set when the pipeline reports end-of-stream, so teardown clears the
     /// saved resume position instead of saving one at the very end.
     reached_eos: Cell<bool>,
+    /// End-of-stream seeks back to the start instead of ending playback.
+    looping: Cell<bool>,
+    looped_at: Cell<Option<Instant>>,
     /// Guards against saving twice - teardown can be reached from both the
     /// window closing and playback ending on its own.
     finished: Cell<bool>,
@@ -273,6 +296,8 @@ impl Playback {
             playing: Cell::new(true),
             last_toggle: Cell::new(Instant::now() - TOGGLE_DEBOUNCE),
             reached_eos: Cell::new(false),
+            looping: Cell::new(config.loop_playback),
+            looped_at: Cell::new(None),
             finished: Cell::new(false),
             bus_watch: RefCell::new(None),
             collection: RefCell::new(None),
@@ -291,11 +316,48 @@ impl Playback {
         });
 
         let bus = pipeline.bus().ok_or("pipeline has no bus")?;
+        let on_ended = Rc::new(on_ended);
         let watch = {
             let playback = playback.clone();
             bus.add_watch_local(move |_, msg| {
                 use gst::MessageView;
                 match msg.view() {
+                    // Seamless: the sinks never drain or flush.
+                    MessageView::SegmentDone(_) if playback.may_loop() => {
+                        if !playback.loop_segment() {
+                            playback.loop_flushing();
+                        }
+                    }
+                    // Only when segment mode was not in force: looping was
+                    // switched on mid-film, or the source refused SEGMENT.
+                    // Costs a short gap; the seek it makes enters segment mode.
+                    MessageView::Eos(_) if playback.may_loop() => playback.loop_flushing(),
+                    // Looping was switched off while in segment mode, so no EOS
+                    // is coming. SegmentDone means the source is done, not the
+                    // sinks: over a second is still queued (measured 1.3 s), so
+                    // the end waits for it to play out.
+                    MessageView::SegmentDone(_) => {
+                        let at = playback.pipeline.query_position::<gst::ClockTime>();
+                        let left = at
+                            .zip(playback.duration())
+                            .map(|(at, total)| total.saturating_sub(at))
+                            .unwrap_or_default();
+                        let playback = playback.clone();
+                        let on_ended = on_ended.clone();
+                        glib::timeout_add_local_once(left.into(), move || {
+                            if playback.finished.get() {
+                                return;
+                            }
+                            if playback.may_loop() {
+                                playback.loop_flushing();
+                            } else if playback.pipeline.query_position::<gst::ClockTime>() >= at {
+                                playback.reached_eos.set(true);
+                                on_ended(Ended::Finished);
+                            }
+                            // Otherwise a seek moved playback back, out of
+                            // segment mode, and an ordinary EOS will come.
+                        });
+                    }
                     MessageView::Eos(_) => {
                         playback.reached_eos.set(true);
                         on_ended(Ended::Finished);
@@ -376,7 +438,11 @@ impl Playback {
         // Resolved by the caller rather than read here, because where to pick
         // up from depends on who launched us: under Kodi it is Kodi's library
         // that decides, not our own saved position.
-        if let Some(ns) = resume_ns.filter(|ns| *ns > 0) {
+        let resume_ns = resume_ns.filter(|ns| *ns > 0);
+        // Looping starts in segment mode, before anything plays, so the first
+        // loop is as seamless as the rest.
+        if resume_ns.is_some() || playback.looping.get() {
+            let ns = resume_ns.unwrap_or(0);
             // ACCURATE rather than KEY_UNIT: the latter lands on a keyframe,
             // and with no snap direction that means the keyframe *before* the
             // target. Keyframes are commonly several seconds apart, so
@@ -385,20 +451,26 @@ impl Playback {
             // that keyframe to the exact position instead, which costs a
             // moment once at startup and lands where the viewer actually was.
             let target = gst::ClockTime::from_nseconds(ns);
-            seek_through_video(
-                &pipeline,
-                gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE,
-                target,
-            )
-            .map_err(|e| e.to_string())?;
+            let flags = match seek_through_video(&pipeline, playback.flushing_flags(), target) {
+                Ok(flags) => Some(flags),
+                Err(e) if resume_ns.is_some() => return Err(e.to_string()),
+                // Only the loop asked for this seek; playing from the top
+                // needs none.
+                Err(e) => {
+                    log::warn!("Could not enter segment mode for looping: {e}");
+                    None
+                }
+            };
             // The same hand delivery every other seek makes, and for the same
             // reason: these chains have sources of their own that a seek
             // through the video never reaches. Without it a resumed film came
             // back where it was left while its separate soundtrack started
             // from the beginning, so the two ran however far apart the resume
             // position was - and a subtitle file did the same, silently.
-            playback.seek_external_audio(target);
-            playback.seek_external_subtitle(target);
+            if let Some(flags) = flags {
+                playback.seek_external_audio(target, flags);
+                playback.seek_external_subtitle(target);
+            }
         }
 
         pipeline
@@ -692,7 +764,8 @@ impl Playback {
     /// where the ordinary route - upstream from the sinks - is closed. The
     /// same flags as the pipeline seek, so the two branches land in the same
     /// place by the same rules rather than nearly.
-    fn seek_external_audio(&self, target: gst::ClockTime) {
+    fn seek_external_audio(&self, target: gst::ClockTime, flags: gst::SeekFlags) -> bool {
+        let mut all_taken = true;
         for index in 0.. {
             let name = format!("{}{index}", crate::pipeline::EXTERNAL_AUDIO_DECODER);
             let Some(source) = self.pipeline.by_name(&name) else {
@@ -704,18 +777,77 @@ impl Playback {
             };
             let seek = gst::event::Seek::new(
                 1.0,
-                gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE,
+                flags,
                 gst::SeekType::Set,
                 target,
                 gst::SeekType::None,
                 gst::ClockTime::NONE,
             );
             let taken = source.send_event(seek);
-            crate::pipeline::trace(format_args!("seek: {name} to {target} -> taken={taken}"));
+            crate::pipeline::trace(format_args!(
+                "seek: {name} to {target} ({flags:?}) -> taken={taken}"
+            ));
             if !taken {
                 log::error!("Failed to seek the external audio source {name}");
+                all_taken = false;
             }
         }
+        all_taken
+    }
+
+    /// The flags for a seek that flushes: SEGMENT added while looping, or a
+    /// user seek would quietly take playback out of segment mode.
+    fn flushing_flags(&self) -> gst::SeekFlags {
+        let flags = gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE;
+        match self.looping.get() {
+            true => flags | gst::SeekFlags::SEGMENT,
+            false => flags,
+        }
+    }
+
+    /// Looping is on, and the last loop actually played something. An end
+    /// straight after it would otherwise spin forever.
+    fn may_loop(&self) -> bool {
+        let ok = self.looping.get()
+            && self
+                .looped_at
+                .get()
+                .is_none_or(|at| at.elapsed() >= Duration::from_secs(1));
+        if ok {
+            self.looped_at.set(Some(Instant::now()));
+            log::info!("Playback reached the end, looping");
+            crate::pipeline::trace(format_args!(
+                "loop: running time {:?}, position {:?}",
+                self.pipeline.current_running_time(),
+                self.pipeline.query_position::<gst::ClockTime>()
+            ));
+        }
+        ok
+    }
+
+    /// Back to the start without flushing: the new segment queues behind the
+    /// old one, so running time carries on and the sinks hear no gap.
+    ///
+    /// Not through `run_seek`: nothing flushes, so the Linux sink workaround
+    /// has nothing to dodge, and no AsyncDone follows to clear `seeking`. The
+    /// subtitle chain gets its usual flushing seek, which flushes only the
+    /// overlay's text pad.
+    fn loop_segment(&self) -> bool {
+        let flags = gst::SeekFlags::SEGMENT | gst::SeekFlags::ACCURATE;
+        let target = gst::ClockTime::ZERO;
+        if let Err(e) = seek_video_once(&self.pipeline, flags, target) {
+            log::warn!("Loop seek refused, falling back to a flushing one: {e}");
+            return false;
+        }
+        let taken = self.seek_external_audio(target, flags);
+        self.seek_external_subtitle(target);
+        taken
+    }
+
+    /// The ordinary seek path, which also (re)enters segment mode.
+    fn loop_flushing(&self) {
+        self.aim_at(gst::ClockTime::ZERO);
+        self.commit_seek();
     }
 
     /// Sends a seek to the subtitle chain, which has a source of its own.
@@ -781,11 +913,8 @@ impl Playback {
             crate::controls::format_time(gst::ClockTime::from_nseconds(target.nseconds()))
         );
 
-        let result = seek_through_video(
-            &self.pipeline,
-            gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE,
-            target,
-        );
+        let result = seek_through_video(&self.pipeline, self.flushing_flags(), target);
+        let flags = *result.as_ref().unwrap_or(&self.flushing_flags());
 
         // Unconditional, not part of the workaround above. Measured on the Pi
         // on 2026-08-10: an external file goes silent on the first seek with
@@ -794,7 +923,7 @@ impl Playback {
         // unaffected because it shares the video's source, which the seek does
         // reach. Seeking the same target twice is harmless - both branches are
         // being sent to the same place.
-        self.seek_external_audio(target);
+        self.seek_external_audio(target, flags);
         self.seek_external_subtitle(target);
 
         if workaround {
@@ -814,12 +943,16 @@ impl Playback {
         }
 
         match result {
-            Ok(()) => self.seeking.set(true),
+            Ok(_) => self.seeking.set(true),
             Err(e) => {
                 log::error!("Seek failed: {e}");
                 self.seek_target.set(None);
             }
         }
+    }
+
+    pub fn set_looping(&self, on: bool) {
+        self.looping.set(on);
     }
 
     pub fn toggle_pause(&self) {

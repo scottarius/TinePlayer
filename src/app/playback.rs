@@ -3,6 +3,21 @@
 use super::*;
 
 impl App {
+    fn toggle_loop_playback(self: &Rc<Self>) {
+        let on = {
+            let mut config = self.config.borrow_mut();
+            config.loop_playback = !config.loop_playback;
+            let _ = config.save();
+            config.loop_playback
+        };
+        if let Some(playback) = self.playback.borrow().as_ref() {
+            playback.set_looping(on);
+        }
+        if let Some(controls) = self.controls.borrow().as_ref() {
+            controls.set_looping(on);
+        }
+    }
+
     /// Shows the black video surface, then starts playback a frame later.
     ///
     /// Building the pipeline and seeking to a resume position both happen on
@@ -406,6 +421,11 @@ impl App {
                 {
                     let app = self.clone();
                     controls.connect_fullscreen(move || app.toggle_fullscreen());
+                }
+                controls.set_looping(self.config.borrow().loop_playback);
+                {
+                    let app = self.clone();
+                    controls.connect_looping(move || app.toggle_loop_playback());
                 }
                 {
                     // Holding the icon, which shows or hides what is already

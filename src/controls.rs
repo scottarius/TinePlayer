@@ -297,11 +297,11 @@ const PLAY: usize = 2;
 /// per output, and fullscreen comes after them all. Each output's menu keeps
 /// its own button highlighted while it is open, so it is clear where closing
 /// the menu goes back to.
-const FIRST_OUTPUT: usize = 5;
+const FIRST_OUTPUT: usize = 6;
 
 /// Subtitles' place in the same order, and for the same reason: the chooser
 /// keeps it highlighted while it is open.
-const SUBTITLES: usize = 4;
+const SUBTITLES: usize = 5;
 
 /// How long an output's button has to be held for it to mean "silence this
 /// output" rather than "show me its menu". Long enough not to fire under an
@@ -429,6 +429,8 @@ pub struct Controls {
     /// most files reach playback with none selected.
     subtitles: gtk::Button,
     fullscreen: gtk::Button,
+    /// Dimmed while off, like the sync buttons.
+    looping: gtk::Button,
     /// Set while the readout is being written, so the scale's own change
     /// signal is not mistaken for someone dragging it.
     updating: Cell<bool>,
@@ -640,6 +642,11 @@ impl Controls {
         // Hidden rather than dimmed when fullscreen is fixed for this run:
         // there is nothing to be waiting for, so nothing to grey out.
         fullscreen.set_visible(!lock_fullscreen);
+
+        let looping = gtk::Button::new();
+        looping.set_child(Some(&crate::app::loop_image(scale)));
+        looping.add_css_class("tp-transport-button");
+        name_it(&looping, &tr!("Loop video"));
 
         // A bundled image rather than a themed icon name: no subtitle glyph
         // ships with GTK on Windows, and a missing icon draws as a
@@ -1042,6 +1049,7 @@ impl Controls {
             .orientation(gtk::Orientation::Horizontal)
             .spacing(16)
             .build();
+        right.append(&looping);
         right.append(&subtitles);
         // The three choosers together, then the sound, then the picture. They
         // are grouped by what a press gets you rather than by which output it
@@ -1198,6 +1206,7 @@ impl Controls {
             skip_back.clone(),
             play.clone(),
             skip_forward.clone(),
+            looping.clone(),
             subtitles.clone(),
         ]);
         order.extend(rows.iter().map(|output| output.button.clone()));
@@ -1224,6 +1233,7 @@ impl Controls {
             position,
             subtitles,
             fullscreen,
+            looping,
             updating: Cell::new(false),
             generation: Rc::new(Cell::new(0)),
             order,
@@ -2849,6 +2859,14 @@ impl Controls {
 
     pub fn connect_fullscreen(&self, handler: impl Fn() + 'static) {
         self.fullscreen.connect_clicked(move |_| handler());
+    }
+
+    pub fn connect_looping(&self, handler: impl Fn() + 'static) {
+        self.looping.connect_clicked(move |_| handler());
+    }
+
+    pub fn set_looping(&self, on: bool) {
+        Self::draw_sync(&self.looping, on);
     }
 
     /// Told to show or hide whatever is already chosen. What holding the icon
