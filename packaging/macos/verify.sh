@@ -23,15 +23,16 @@ failed=0
 # --- Nothing may point outside the bundle -------------------------------
 #
 # Everything bundled was rewritten to @rpath. Anything still naming an
-# absolute path under /Users or a Homebrew prefix was missed by the walk, and
+# absolute path under /Users, /Library/Frameworks or a Homebrew prefix was
+# missed by the walk, and
 # the bundle depends on a machine it will not be run on. System libraries
 # under /usr/lib and /System are the exception and are meant to stay.
 #
 # A library's own install id is printed first by `otool -L`, among its
 # dependencies and looking exactly like one - the same trap `contents.sh`
 # documents in `linked()`. It is not a dependency and nothing loads by it once
-# every reference has been rewritten to @rpath, so an id still naming
-# Homebrew is harmless and is skipped by name here. Counting it reported every
+# every reference has been rewritten to @rpath, so an id still naming the
+# build machine is harmless and is skipped by name here. Counting it reported every
 # bundled library as broken.
 #
 # Collected into one string rather than checked in a loop with `set -e` in
@@ -42,8 +43,13 @@ echo "Checking for paths outside the bundle..."
 outside=""
 while read -r file; do
     strays="$(otool -L "$file" 2>/dev/null | tail -n +2 | awk '{print $1}' |
-        grep -E '^(/Users/|/opt/homebrew/|/usr/local/)' |
+        grep -E '^(/Users/|/Library/Frameworks/|/opt/homebrew/|/usr/local/)' |
         grep -v "/$(basename "$file")\$" || true)"
+    # An absolute rpath is the same fault one step removed: dyld searches it
+    # first, so an installed GStreamer would be loaded instead of the bundle's.
+    strays+="$(otool -l "$file" 2>/dev/null |
+        awk '/cmd LC_RPATH/ { getline; getline; if ($2 ~ /^\//) print "\n" $2 " (rpath)" }' || true)"
+    strays="$(sed '/^$/d' <<< "$strays")"
     if [[ -n "$strays" ]]; then
         outside+="  ${file#"$app/"}"$'\n'
         while read -r dep; do
@@ -64,8 +70,9 @@ fi
 #
 # GTK states this about itself, in the backend list it prints for GTK_A11Y.
 # Built without it, that line reads "accesskit - Disabled during GTK build" and
-# every Mac user gets a window a screen reader cannot see into. Homebrew's gtk4
-# is built that way, so this is the check that says which GTK got bundled.
+# every Mac user gets a window a screen reader cannot see into. GStreamer's
+# package builds it in; Homebrew's gtk4 does not, so this is the check that
+# says which GTK got bundled.
 #
 # Asserted rather than assumed because the way it goes wrong is quiet: a build
 # that compiles against one GTK and links another produces a working player
@@ -88,7 +95,7 @@ elif [[ "$line" == *"Use the AccessKit"* ]]; then
 elif [[ "$line" == *"Disabled during GTK build"* ]]; then
     echo "  $(basename "$gtk"): built WITHOUT AccessKit" >&2
     echo "  A screen reader will see the window and nothing inside it." >&2
-    echo "  Build GTK with -Daccesskit=enabled and set TINEPLAYER_GTK_PREFIX." >&2
+    echo "  Build against GStreamer's macOS package, whose GTK has it." >&2
     failed=1
 else
     echo "  $(basename "$gtk"): cannot tell - no accesskit line at all" >&2
@@ -96,40 +103,30 @@ else
     failed=1
 fi
 
-# --- Everything shipped has to have its terms in the bundle -------------
+# --- The license paperwork has to be there ------------------------------
 #
-# `licenses.sh` accounts for a library by asking Homebrew which formula owns
-# it, so anything built outside Homebrew is invisible to it and lands in a
-# list headed "built into TinePlayer itself, or part of macOS" - which is a
-# false statement about somebody else's library, in the one file whose job is
-# to be accurate about exactly that.
-#
-# That is how libaccesskit-c came to be shipped with its license nowhere in
-# the bundle. Caught here rather than at release time, because README and
-# THIRD-PARTY.md both promise a packaged build carries the paperwork.
-echo "Checking every bundled library is accounted for..."
-report="$app/Contents/Resources/licenses/BUNDLED-VERSIONS.txt"
-if [[ ! -f "$report" ]]; then
-    echo "  no BUNDLED-VERSIONS.txt at all" >&2
+# `licenses.sh` copies it from the GStreamer package's share/licenses, which
+# only the development package installs. A runtime-only install packages a
+# bundle that works perfectly and carries no terms for anything in it, so the
+# projects no bundle can be without are checked by name.
+echo "Checking the license paperwork..."
+licenses="$app/Contents/Resources/licenses"
+absent=""
+for project in BUNDLED-VERSIONS.txt glib gtk gstreamer-1.0 ffmpeg accesskit-c; do
+    [[ -e "$licenses/$project" ]] || absent+=" $project"
+done
+if [[ -n "$absent" ]]; then
+    echo "  missing from $licenses:$absent" >&2
     failed=1
 else
-    orphans="$(awk '/^Not owned by any Homebrew formula/,0' "$report" |
-        grep -E '^\s+lib.*\.(dylib|so)$' || true)"
-    if [[ -n "$orphans" ]]; then
-        echo "Shipped with no license text and no owner:" >&2
-        printf '%s\n' "$orphans" >&2
-        echo "  Put its license under \$TINEPLAYER_GTK_PREFIX/share/licenses/<name>/." >&2
-        failed=1
-    else
-        echo "  all accounted for"
-    fi
+    echo "  present"
 fi
 
 # --- FFmpeg has to be the LGPL build ------------------------------------
 #
 # TinePlayer is MIT, and stays MIT only because everything shipped beside it
 # is LGPL or more permissive. FFmpeg is the one that could change that:
-# Homebrew builds it with x264 and x265 linked, which is GPL and would take
+# A build with x264 and x265 linked, as Homebrew's is, is GPL and would take
 # the whole distribution with it, so the copy bundled is GStreamer's own build
 # without them. That is a claim about somebody else's binary, and it is the
 # single claim holding up the license of the whole package.

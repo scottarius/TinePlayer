@@ -618,12 +618,11 @@ fn use_bundled_resources() {}
 ///
 /// **This line is only half of it on macOS, and the other half is not in this
 /// repository.** GTK's AccessKit backend arrived in 4.18 and has to be
-/// compiled in with `-Daccesskit=enabled` against `accesskit-c`. Homebrew's
-/// gtk4 does neither, so on a Mac built against Homebrew's GTK this names a
-/// backend that is not in the binary and changes nothing. It was written and
-/// reverted once for exactly that reason - a fix that does nothing is worse
-/// than none, because it reads as support that exists. What makes it real is
-/// the GTK the application is linked against; see `packaging/macos`.
+/// compiled in with `-Daccesskit=enabled` against `accesskit-c`. GStreamer's
+/// macOS package does that and Homebrew's gtk4 does not, so against Homebrew's
+/// GTK this names a backend that is not in the binary and changes nothing.
+/// What makes it real is the GTK the application is linked against; see
+/// `packaging/macos/verify.sh`.
 ///
 /// `otool -L $(pkg-config --variable=libdir gtk4)/libgtk-4.dylib | grep -c
 /// accesskit` answers 1 for a GTK that has it and 0 for one that does not, and
@@ -722,8 +721,10 @@ fn bundled_fonts() -> Option<std::path::PathBuf> {
         // Packaged: beside the executable, or under Resources in a bundle.
         root.join("fonts"),
         root.join("../Resources/fonts"),
-        // Built from source: target/release/tineplayer, so the tree is two up.
+        // Built from source: target/release/tineplayer, so the tree is two up,
+        // or three for target/<triple>/release.
         root.join("../../data/fonts"),
+        root.join("../../../data/fonts"),
     ];
     candidates.into_iter().find(|path| path.is_dir())
 }
@@ -792,14 +793,32 @@ fn use_bundled_fonts() {
     //
     // Every path is optional. Whichever exists is used, and on a system with
     // none of them the directories below still stand on their own.
-    let includes = [
-        "/etc/fonts/fonts.conf",
-        "/opt/homebrew/etc/fonts/fonts.conf",
-        "/usr/local/etc/fonts/fonts.conf",
-    ]
-    .iter()
-    .map(|path| format!("  <include ignore_missing=\"yes\">{path}</include>\n"))
-    .collect::<String>();
+    //
+    // A Mac bundle's own first: the fontconfig in GStreamer's package looks
+    // for its configuration in a folder on the machine that built it, so a
+    // Mac has no rules unless the bundle brings them, or the installed
+    // framework does for a build run from target/. Homebrew's are not
+    // included: a second fontconfig's rules have no business in this one.
+    //
+    // conf.d is named as well, because that fonts.conf includes it by a
+    // relative path, and fontconfig resolves that against FONTCONFIG_PATH,
+    // which is set to this file's folder below.
+    let bundled = std::env::current_exe().ok().and_then(|executable| {
+        executable
+            .parent()?
+            .join("../Resources/etc/fonts")
+            .canonicalize()
+            .ok()
+    });
+    let includes = bundled
+        .as_deref()
+        .map(clean)
+        .into_iter()
+        .chain(["/Library/Frameworks/GStreamer.framework/Versions/1.0/etc/fonts".into()])
+        .flat_map(|dir| [format!("{dir}/fonts.conf"), format!("{dir}/conf.d")])
+        .chain(["/etc/fonts/fonts.conf".into()])
+        .map(|path| format!("  <include ignore_missing=\"yes\">{path}</include>\n"))
+        .collect::<String>();
     let document = format!(
         "<?xml version=\"1.0\"?>\n\
          <!DOCTYPE fontconfig SYSTEM \"urn:fontconfig:fonts.dtd\">\n\

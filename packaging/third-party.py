@@ -69,9 +69,8 @@ dav1d is the exception: replacing it means rebuilding TinePlayer.
 > beside it; parts of AccessKit derive from Chromium under a BSD-style license,
 > included with the rest.
 >
-> The macOS package carries a GTK built from the released source with one
-> option Homebrew leaves off, `-Daccesskit=enabled`. Nothing else about it
-> differs, and no source was changed. Without it a screen reader sees the
+> On macOS, as on Windows, GTK comes from GStreamer's own package, which
+> builds it with `-Daccesskit=enabled`. Without that a screen reader sees the
 > window and nothing inside it.
 
 > [!NOTE]

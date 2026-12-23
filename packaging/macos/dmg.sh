@@ -15,8 +15,6 @@ if [[ ! -d "$app" ]]; then
     exit 1
 fi
 
-export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
-
 # Every test build mounts itself and stays mounted, so the next one arrives
 # as "TinePlayer 1", the one after as "TinePlayer 2", and what is on screen
 # is whichever old volume was opened first. Clearing them up front is the
