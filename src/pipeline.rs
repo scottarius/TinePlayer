@@ -503,6 +503,12 @@ pub fn build_pipeline(
     // request pad per stream.
     let src = make("urisourcebin")?;
     src.set_property("uri", source.uri());
+    // Demuxed here, as uridecodebin3 does, which queues each stream before
+    // decodebin3. Without it a flushing seek in 4K60 HEVC froze on Windows:
+    // decodebin3's own queue fills with about 0.25 s of video, the demuxer
+    // stops, and the audio sink, whose clock does not start until it holds
+    // 0.5 s, never gets the rest.
+    src.set_property("parse-streams", true);
     let decode = make("decodebin3")?;
     // Named so a stream selection can be delivered straight here.
     //

@@ -96,8 +96,8 @@ msgstr ""
 msgid "Third-Party Notices"
 msgstr ""
 
-#: src/app/about.rs:233 src/app/keys.rs:71 src/app/playback.rs:668
-#: src/app/playback.rs:729
+#: src/app/about.rs:233 src/app/keys.rs:71 src/app/playback.rs:688
+#: src/app/playback.rs:749
 msgid "Close"
 msgstr ""
 
@@ -137,7 +137,7 @@ msgstr ""
 #: src/app/browsing.rs:168 src/app/browsing.rs:309 src/app/browsing.rs:656
 #: src/app/files.rs:25 src/app/kodi_screens.rs:740 src/app/media_page.rs:824
 #: src/app/pairing.rs:123 src/app/pairing.rs:320 src/app/pairing.rs:613
-#: src/app/pairing.rs:701 src/app/playback.rs:666
+#: src/app/pairing.rs:701 src/app/playback.rs:686
 msgid "Cancel"
 msgstr ""
 
@@ -559,22 +559,22 @@ msgstr ""
 msgid "Looking for a server on this network..."
 msgstr ""
 
-#: src/app/playback.rs:631
+#: src/app/playback.rs:651
 msgid ""
 "Couldn't play that file.\n"
 "\n"
 "{reason}"
 msgstr ""
 
-#: src/app/playback.rs:658
+#: src/app/playback.rs:678
 msgid "Close the Player?"
 msgstr ""
 
-#: src/app/playback.rs:707
+#: src/app/playback.rs:727
 msgid "Something went wrong"
 msgstr ""
 
-#: src/app/playback.rs:729 src/app/widgets.rs:682 src/controls.rs:997
+#: src/app/playback.rs:749 src/app/widgets.rs:682 src/controls.rs:997
 msgid "Back"
 msgstr ""
 

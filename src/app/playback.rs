@@ -593,6 +593,26 @@ impl App {
                 self.show_subtitle_state(&playback, &controls);
                 self.push_audio_entries(&playback, &controls);
                 controls.update(&playback);
+                {
+                    // Every frame: the 100 ms tick moved the playhead in
+                    // uneven steps, smooth only while pointer motion was
+                    // refreshing it as well.
+                    let weak = Rc::downgrade(self);
+                    controls.widget().add_tick_callback(move |_, _| {
+                        let Some(app) = weak.upgrade() else {
+                            return glib::ControlFlow::Break;
+                        };
+                        let playback = app.playback.borrow().clone();
+                        let controls = app.controls.borrow().clone();
+                        match (playback, controls) {
+                            (Some(playback), Some(controls)) => {
+                                controls.update(&playback);
+                                glib::ControlFlow::Continue
+                            }
+                            _ => glib::ControlFlow::Break,
+                        }
+                    });
+                }
                 // Where playback has reached, and nothing else. A film
                 // opening with a full row of buttons over it announces the
                 // interface rather than the video.
