@@ -363,23 +363,18 @@ jobs:
             arch: arm64
           - runner: macos-15-intel
             arch: x86_64
-    # Pinned like the others. Both are macOS 15, so Homebrew serves the same
-    # formula versions to each and a difference between them is a real
-    # architecture difference rather than an OS one.
-    #
-    # Unlike the other two platforms, the dependency versions cannot be pinned
-    # to match: Homebrew always serves current, with no equivalent of winget's
-    # version argument or apt's frozen archive. A GStreamer release can
-    # therefore break this job without any commit doing so - the one place in
-    # this workflow where red does not strictly mean "this commit is broken".
+    # Pinned like the others. Both build against the same universal GStreamer
+    # package, pinned in setup-mac.sh, so a difference between them is a real
+    # architecture difference. Homebrew is not used: it stopped publishing
+    # Intel bottles in September 2026, and building gtk4 from source timed out.
     #
     # macos-15-intel is retired in fall 2027, and macos-26-intel succeeds it,
     # so Intel support does not end with it. Both entries move together when
     # that upgrade comes: keeping the two on one OS version is what makes a
     # difference between them an architecture difference rather than an OS one.
     runs-on: ${{ matrix.runner }}
-    # Higher than Linux: the x86_64 runner is emulated and has taken over six
-    # minutes with everything cached.
+    # Higher than Linux: the x86_64 runner has taken over six minutes with
+    # everything cached, and a cache miss adds the GStreamer download.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -389,20 +384,24 @@ jobs:
           rustup toolchain install "$RUST_VERSION" --profile minimal --component clippy,rustfmt
           rustup default "$RUST_VERSION"
 
-      # The runner ships with aws/tap preinstalled, and Homebrew now refuses
-      # to use an untrusted tap - printing a screen of explanation on every
-      # brew call to say so. Nothing here comes from that tap, so it is noise
-      # rather than a failure, but a wall of warning text is what a real
-      # message hides behind. Untapped rather than HOMEBREW_NO_REQUIRE_TAP_TRUST,
-      # which is broader and switches off a check Homebrew is making mandatory.
-      - name: Quiet the untrusted tap warning
-        run: brew untap aws/tap || true
+      # GStreamer's macOS package, about 970 MB from outside GitHub's network,
+      # cached like the Windows install. Universal, so both architectures share
+      # one entry. Keyed on the version setup-mac.sh pins, read from the script
+      # so the two cannot disagree, with no `restore-keys`: another version is
+      # the wrong GStreamer, not a partial answer.
+      - name: Which GStreamer
+        id: gst
+        run: echo "version=$(sed -n 's/^gst_version="\(.*\)"/\1/p' setup-mac.sh)" >>"$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v6
+        with:
+          path: ~/Library/Caches/tineplayer-gstreamer
+          key: macos-gstreamer-${{ steps.gst.outputs.version }}
 
       # The same script the README tells people to run, matching how the other
-      # two jobs treat theirs. Homebrew is preinstalled on the runner, so the
-      # script skips installing it: this covers the dependency install and the
-      # build, not the bootstrap a new machine goes through. That path is
-      # tested on a clean VM instead, since a runner cannot reach it.
+      # two jobs treat theirs. The runner's sudo needs no password, so the
+      # installer runs as it would for a contributor. The script hands PATH and
+      # PKG_CONFIG_PATH to the later steps through GITHUB_PATH and GITHUB_ENV.
       - name: Install dependencies
         run: |
           chmod +x setup-mac.sh
@@ -437,24 +436,18 @@ jobs:
         run: |
           # Two prefixes would mean two copies of glib, which is the conflict
           # that breaks the Windows build when GTK is installed outside
-          # GStreamer. macOS invites it from the other direction, because
-          # GStreamer's own package ships no GTK at all - so both must come
-          # from Homebrew, and this fails loudly if they ever stop doing.
-          # Both must come from Homebrew. Compared against its prefix rather
-          # than against each other: Homebrew reports a per-formula Cellar
-          # path, so gtk4 and gstreamer never share one even when correctly
-          # installed side by side.
-          brew_prefix="$(brew --prefix)"
+          # GStreamer. The runner has Homebrew preinstalled, so this fails
+          # loudly if any of the three resolves there instead of the framework.
+          # The .pc files name their prefix relative to themselves, hence the
+          # `cd -P` before comparing.
+          framework="$(cd -P /Library/Frameworks/GStreamer.framework/Versions/1.0 && pwd)"
           for package in gtk4 gstreamer-1.0 glib-2.0; do
-            prefix="$(pkg-config --variable=prefix "$package")"
+            prefix="$(cd -P "$(pkg-config --variable=prefix "$package")" && pwd)"
             echo "$package: $prefix ($(pkg-config --modversion "$package"))"
-            case "$prefix" in
-              "$brew_prefix"*) ;;
-              *)
-                echo "::error::$package comes from $prefix, outside Homebrew - which means a second copy of glib"
-                exit 1
-                ;;
-            esac
+            if [[ "$prefix" != "$framework" ]]; then
+              echo "::error::$package comes from $prefix, outside the GStreamer framework - which means a second copy of glib"
+              exit 1
+            fi
           done
 
       - name: Build

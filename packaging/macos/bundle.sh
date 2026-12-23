@@ -9,13 +9,9 @@
 #
 # This is the counterpart to the .desktop file install.sh writes on Linux.
 #
-# The bundle links against the Homebrew copies of GTK and GStreamer, so it runs
-# on a machine set up by install-mac.sh and not on one without them. Making it
-# self-contained means copying those libraries in and rewriting their install
-# names, which belongs with the rest of the packaging work.
-#
-# Only the wrapper. Making the result run on a Mac without Homebrew is a
-# different job, and lives in package-mac.sh beside this file.
+# Only the wrapper, still linked against the GStreamer framework setup-mac.sh
+# installed. Making the result run on a Mac without it is a different job,
+# and lives in contents.sh beside this file.
 set -euo pipefail
 
 # packaging/macos/bundle.sh, so the top of the tree is two levels up.

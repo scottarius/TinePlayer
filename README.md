@@ -81,12 +81,6 @@ GStreamer from different places.
 Packaging - the Windows installer, the macOS disk images and the Debian
 packages - is under [`packaging/`](packaging).
 
-> [!NOTE]
-> **On macOS, build the packaged application rather than a local one** if a
-> screen reader matters to you. A build against Homebrew's GTK is silent to
-> VoiceOver, because that build has no AccessKit backend compiled in. See
-> [Accessibility](https://tineplayer.app/docs/getting-started/accessibility/).
-
 ## The source
 
 The Rust source is located in `src/`. The parts worth knowing about:
@@ -125,7 +119,7 @@ runs correctly on much newer releases.
 | System | GTK 4 | Status |
 | --- | --- | --- |
 | Windows 10 / 11 | 4.20 (bundled with GStreamer) | Tested |
-| macOS 26 (Apple Silicon) | 4.22 (Homebrew) | Tested |
+| macOS 26 (Apple Silicon) | 4.20 (bundled with GStreamer) | Tested |
 | Raspberry Pi OS / Debian 12 (Bookworm) | 4.8 | Tested |
 | Ubuntu 22.04 LTS | 4.6 | Installs and runs |
 | Ubuntu 24.04 LTS | 4.14 | Installs and runs |

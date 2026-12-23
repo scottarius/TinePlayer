@@ -1,4 +1,5 @@
-//! Two build-time jobs: the Windows icon, and the translation catalogs.
+//! Build-time jobs: the Windows icon, the translation catalogs, and on macOS
+//! the rpath to GStreamer's framework.
 //!
 //! Windows takes an executable's icon from a resource compiled into the
 //! binary, not from a file beside it, so this is the only way Explorer, the
@@ -40,6 +41,31 @@ fn main() {
 
     println!("cargo:rerun-if-changed=src/plural_rule.rs");
     build_catalogs();
+    find_gstreamer_framework();
+}
+
+/// Lets a macOS build run from `target/`, tests included.
+///
+/// GStreamer's macOS package names every library by `@rpath`, and the rpath
+/// its pkg-config files give is dropped on the way to the linker, so without
+/// this nothing built here can load a single one. `packaging/macos/contents.sh`
+/// takes it out again, since a bundle must not reach back into the framework.
+fn find_gstreamer_framework() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
+        return;
+    }
+    println!("cargo:rerun-if-env-changed=PKG_CONFIG_PATH");
+    let pkg_config = std::env::var("PKG_CONFIG").unwrap_or_else(|_| "pkg-config".into());
+    let Ok(output) = std::process::Command::new(pkg_config)
+        .args(["--variable=libdir", "gstreamer-1.0"])
+        .output()
+    else {
+        return;
+    };
+    let libdir = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if output.status.success() && !libdir.is_empty() {
+        println!("cargo:rustc-link-arg=-Wl,-rpath,{libdir}");
+    }
 }
 
 /// Reads `po/LINGUAS`, parses every catalog it names, and writes

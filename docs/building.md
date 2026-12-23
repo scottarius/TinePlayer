@@ -45,17 +45,31 @@ it supplies every native dependency in one place.
 cargo build --release
 ```
 
-Installs Homebrew, and the Xcode Command Line Tools along with it, then Rust,
-GTK 4, GStreamer and pkg-config. Run it from a terminal rather than through a
-pipe or an `ssh` command: Homebrew needs your password, and macOS will not
-prompt for one without a terminal attached.
+Installs Rust and GStreamer's official macOS package, the runtime and the
+development files, into `/Library/Frameworks/GStreamer.framework`. The same
+package works on Apple silicon and Intel Macs. It brings GTK 4, glib and the
+rest along with GStreamer, so as on Windows every native dependency comes from
+one place, and GTK has the AccessKit backend VoiceOver needs. The script also
+adds the framework's `bin` and `lib/pkgconfig` folders to your shell profile.
+Open a new terminal afterwards so those take effect.
 
-> [!NOTE]
-> GTK and GStreamer both come from Homebrew on purpose. GStreamer's own macOS
-> package ships no GTK, so taking it from there would mean getting GTK
-> somewhere else, and each source brings its own copy of glib. Two of those in
-> one process will not build. Installing both from Homebrew keeps them on a
-> single copy.
+The two downloads come to about 970 MB. They are checked against pinned
+checksums and kept in `~/Library/Caches/tineplayer-gstreamer`, and the
+installer is skipped when the right version is already there. Run the script
+from a terminal rather than through a pipe or an `ssh` command: the installer
+needs your password, and macOS will not prompt for one without a terminal
+attached. If the Xcode Command Line Tools are missing, it opens their installer
+and asks you to run it again afterwards.
+
+To use a copy of the framework somewhere else, such as one extracted by hand,
+set `TINEPLAYER_GSTREAMER_ROOT` to its `Versions/1.0` folder. The script then
+checks it and prints the environment to set instead of installing anything, and
+the packaging scripts read the same variable.
+
+> [!WARNING]
+> **Don't mix in Homebrew's GTK or GStreamer.** A second copy of either brings
+> a second glib into one process. Homebrew can stay installed, as long as the
+> framework's `bin` comes first on your `PATH`.
 
 **Linux**
 
