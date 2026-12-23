@@ -175,6 +175,13 @@ subtitle_size: 12
 subtitle_font: Sans Bold
 
 
+# --- Playback ---------------------------------------------------------------
+
+# Start the video over whenever it reaches the end, forever, rather than going
+# back to the menu. For a display that plays one video unattended.
+loop_playback: false
+
+
 # --- Resuming ------------------------------------------------------------
 
 # Whether where a video got to, and the tracks chosen for it, are written down

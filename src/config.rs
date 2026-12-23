@@ -357,6 +357,10 @@ pub struct Config {
     /// than left offering settings that do nothing.
     #[serde(default = "yes")]
     pub remember_positions: bool,
+    /// Starts the video over when it reaches the end, for a display that
+    /// plays one video unattended.
+    #[serde(default)]
+    pub loop_playback: bool,
     /// The size the window was last left at, in pixels, so it opens where it
     /// was rather than at a default every time.
     ///
@@ -420,6 +424,7 @@ impl Default for Config {
             fullscreen: false,
             read_metadata: true,
             remember_positions: true,
+            loop_playback: false,
             show_backdrop: true,
             window_width: None,
             window_height: None,

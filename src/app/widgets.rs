@@ -509,6 +509,13 @@ pub fn play_image(scale: f64) -> gtk::Image {
     marked_image(ICON, PLAY_MARK_PX * scale)
 }
 
+/// The mark on the strip's loop button. Bundled like the rest of the strip;
+/// `media-playlist-repeat-symbolic` is not in the set GTK compiles in.
+pub fn loop_image(scale: f64) -> gtk::Image {
+    const ICON: &[u8] = include_bytes!("../../data/ui/loop.png");
+    marked_image(ICON, 26.0 * scale)
+}
+
 pub fn restart_image(scale: f64) -> gtk::Image {
     const ICON: &[u8] = include_bytes!("../../data/ui/restart.png");
     marked_image(ICON, PLAY_MARK_PX * scale)
