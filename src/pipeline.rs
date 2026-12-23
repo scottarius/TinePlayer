@@ -673,6 +673,15 @@ fn make(factory: &str) -> Result<gst::Element, String> {
         .map_err(|_| format!("Missing GStreamer element \"{factory}\". Check the install."))
 }
 
+/// Single-threaded by default, which cannot turn 10-bit 4K into RGB at
+/// film rate on many CPUs (issue #66). Past 8 threads it measured no faster.
+fn video_convert() -> Result<gst::Element, String> {
+    let convert = make("videoconvert")?;
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    convert.set_property("n-threads", threads as u32);
+    Ok(convert)
+}
+
 /// Returns the element a decoded video pad should link into.
 /// Returns the element a decoded video pad links into, and the overlay
 /// subtitles are drawn by when there are any.
@@ -687,7 +696,7 @@ fn build_video_branch(
     font: &str,
 ) -> Result<(gst::Element, Option<gst::Element>), String> {
     let queue = make("queue")?;
-    let convert = make("videoconvert")?;
+    let convert = video_convert()?;
     let sink = gst::ElementFactory::make("gtk4paintablesink")
         .name("vsink")
         .build()
@@ -713,7 +722,7 @@ fn build_video_branch(
     }
     // Converted again afterwards: the overlay may hand on a different format
     // from the one it was given.
-    let after = make("videoconvert")?;
+    let after = video_convert()?;
     pipeline
         .add_many([&overlay, &after])
         .map_err(|e| e.to_string())?;
